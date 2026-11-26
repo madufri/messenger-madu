@@ -1,0 +1,264 @@
+<!DOCTYPE html>
+<html lang="ru">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0">
+<title>Mori Mini Messenger</title>
+<script src="https://unpkg.com/mqtt/dist/mqtt.min.js"></script>
+<style>
+  :root{--bg:#0f1420;--panel:#171e2e;--panel2:#1e2740;--acc:#5b8cff;--txt:#e7ecf5;--dim:#8a94a8;--mine:#2b4a8f;--theirs:#232c42}
+  *{box-sizing:border-box;margin:0;padding:0}
+  body{font-family:system-ui,Segoe UI,Roboto,sans-serif;background:var(--bg);color:var(--txt);height:100vh;display:flex;overflow:hidden}
+  /* sidebar */
+  #side{width:260px;background:var(--panel);display:flex;flex-direction:column;border-right:1px solid #26304a}
+  #me{padding:12px;border-bottom:1px solid #26304a}
+  #me b{color:var(--acc)}
+  #rooms{flex:1;overflow-y:auto;padding:8px}
+  .room{padding:10px;border-radius:10px;cursor:pointer;margin-bottom:4px}
+  .room:hover{background:var(--panel2)}
+  .room.active{background:var(--acc);color:#fff}
+  .room .sub{font-size:11px;color:var(--dim)}
+  .room.active .sub{color:#d5e0ff}
+  #newchat{margin:8px;padding:10px;border:none;border-radius:10px;background:var(--acc);color:#fff;cursor:pointer;font-size:14px}
+  /* main */
+  #main{flex:1;display:flex;flex-direction:column}
+  #head{padding:12px 16px;background:var(--panel);border-bottom:1px solid #26304a;display:flex;justify-content:space-between;align-items:center}
+  #head .sub{font-size:12px;color:var(--dim)}
+  #msgs{flex:1;overflow-y:auto;padding:16px;display:flex;flex-direction:column;gap:10px}
+  .msg{max-width:70%;padding:8px 12px;border-radius:14px;background:var(--theirs);align-self:flex-start;word-break:break-word}
+  .msg.mine{background:var(--mine);align-self:flex-end}
+  .msg .who{font-size:11px;color:var(--acc);font-weight:600}
+  .msg.mine .who{color:#9fc0ff}
+  .msg .reply{border-left:3px solid var(--acc);padding:2px 8px;margin-bottom:4px;font-size:12px;color:var(--dim);border-radius:4px;background:rgba(0,0,0,.2);cursor:pointer}
+  .msg img{max-width:100%;border-radius:8px;margin-top:4px;cursor:pointer}
+  .msg .file{display:inline-block;margin-top:4px;color:#9fc0ff}
+  .msg .meta{font-size:10px;color:var(--dim);text-align:right;margin-top:2px}
+  .msg .ed{font-style:italic}
+  .msg .acts{position:absolute;margin-left:6px;display:none}
+  .msgwrap{position:relative;display:flex;max-width:70%;align-self:flex-start}
+  .msgwrap.mine{align-self:flex-end;flex-direction:row-reverse}
+  .msgwrap:hover .acts{display:flex;flex-direction:column;justify-content:center}
+  .acts button{background:none;border:none;color:var(--dim);cursor:pointer;font-size:13px;padding:2px}
+  .acts button:hover{color:var(--acc)}
+  /* composer */
+  #comp{display:flex;gap:8px;padding:12px;background:var(--panel);border-top:1px solid #26304a;align-items:flex-end}
+  #comp textarea{flex:1;resize:none;background:var(--panel2);border:1px solid #2c3a5e;color:var(--txt);border-radius:12px;padding:10px 12px;font:inherit;max-height:120px;outline:none}
+  #comp .btn{background:var(--panel2);border:1px solid #2c3a5e;color:var(--txt);border-radius:12px;width:44px;height:42px;cursor:pointer;font-size:18px}
+  #send{background:var(--acc)!important;border:none!important;color:#fff!important}
+  /* modal */
+  #ov{position:fixed;inset:0;background:rgba(0,0,0,.6);display:flex;align-items:center;justify-content:center;z-index:10}
+  #ov .box{background:var(--panel);padding:24px;border-radius:16px;width:320px;max-width:90%}
+  #ov h3{margin-bottom:12px}
+  #ov input{width:100%;padding:10px;margin-bottom:10px;background:var(--panel2);border:1px solid #2c3a5e;color:var(--txt);border-radius:10px;outline:none}
+  #ov button{width:100%;padding:10px;border:none;border-radius:10px;background:var(--acc);color:#fff;cursor:pointer;font-size:15px}
+  #ov .hint{font-size:12px;color:var(--dim);margin-top:8px}
+  .hidden{display:none!important}
+  #lightbox{position:fixed;inset:0;background:rgba(0,0,0,.9);display:flex;align-items:center;justify-content:center;z-index:20;cursor:zoom-out}
+  #lightbox img{max-width:95%;max-height:95%}
+  @media(max-width:640px){#side{position:absolute;inset:0;z-index:5}#side.mobile{display:none}}
+</style>
+</head>
+<body>
+
+<div id="side">
+  <div id="me">Вы: <b id="mynick"></b><br><span style="font-size:11px;color:var(--dim)" id="conn">подключение…</span></div>
+  <div id="rooms"></div>
+  <button id="newchat">＋ Новый / личный чат</button>
+</div>
+
+<div id="main">
+  <div id="head">
+    <div><b id="chatname">—</b><div class="sub" id="chatsub"></div></div>
+    <button class="btn" id="burger" style="background:none;border:none;color:var(--txt);font-size:22px;cursor:pointer">☰</button>
+  </div>
+  <div id="msgs"></div>
+  <div id="comp">
+    <button class="btn" id="attach" title="Фото или файл">📎</button>
+    <input type="file" id="fileinp" class="hidden">
+    <textarea id="text" rows="1" placeholder="Сообщение…"></textarea>
+    <button class="btn" id="send" title="Отправить">➤</button>
+  </div>
+</div>
+
+<div id="ov">
+  <div class="box">
+    <h3>Вход</h3>
+    <input id="in-nick" placeholder="Ваше имя" maxlength="20">
+    <input id="in-room" placeholder="Код общей комнаты (придумайте)" maxlength="30">
+    <button id="in-go">Войти</button>
+    <div class="hint">Код комнаты — это парень от входа: кто его знает, тот в чате. Для личного чата создайте отдельную комнату и передайте код только собеседнику.</div>
+  </div>
+</div>
+
+<script>
+const MAXF = 200*1024; // лимит файла, base64
+let client=null, nick='', rooms={}, cur=null, replyTo=null, editId=null;
+
+const $=s=>document.querySelector(s);
+const esc=s=>{const d=document.createElement('div');d.textContent=s;return d.innerHTML};
+
+function connect(topic){
+  const url='wss://broker.emqx.io:8084/mqtt';
+  if(client){client.end(true)}
+  client=mqtt.connect(url,{clientId:'mm_'+Math.random().toString(16).slice(2),clean:true});
+  client.on('connect',()=>{$('#conn').textContent='● онлайн';client.subscribe(topic)});
+  client.on('reconnect',()=>{$('#conn').textContent='○ переподключение…'});
+  client.on('error',()=>{$('#conn').textContent='! ошибка связи'});
+  client.on('message',(t,p)=>{
+    try{const m=JSON.parse(p.toString());handle(m)}catch(e){}
+  });
+}
+
+function handle(m){
+  const r=rooms[m.room]; if(!r) return;
+  if(!r.msgs.find(x=>x.id===m.id)) r.msgs.push(m);
+  r.unread = (m.room===cur || m.from===nick) ? 0 : (r.unread||0)+1;
+  renderRooms();
+  if(m.room===cur) renderMsgs();
+  if(m.from!==nick && m.room===cur) notify(m);
+}
+
+function notify(m){
+  if(!('Notification' in window))return;
+  if(Notification.permission==='granted'){
+    const body=m.text||(m.file?'📎 файл':'');
+    try{new Notification(m.from+': '+body.slice(0,80))}catch(e){}
+  }
+}
+
+function send(){
+  const t=$('#text').value.trim();
+  if(!t && !pendingFile) return;
+  const msg={id:Date.now()+'-'+Math.random().toString(16).slice(2),room:cur,from:nick,ts:Date.now(),text:t,reply:replyTo,edit:editId||undefined,file:pendingFile};
+  if(editId){
+    const r=rooms[cur];const old=r.msgs.find(x=>x.id===editId);
+    if(old){old.text=t;old.edited=true;client.publish(topicOf(cur),JSON.stringify({id:editId,room:cur,from:nick,ts:old.ts,text:t,edited:true,reply:old.reply,edit:undefined}));}
+    editId=null;
+  } else {
+    rooms[cur].msgs.push(msg);
+    client.publish(topicOf(cur),JSON.stringify(msg));
+  }
+  pendingFile=null;replyTo=null;$('#text').value='';$('#replybar')?.remove();
+  renderMsgs();
+}
+
+let pendingFile=null;
+$('#attach').onclick=()=>$('#fileinp').click();
+$('#fileinp').onchange=e=>{
+  const f=e.target.files[0];if(!f)return;
+  if(f.size>MAXF){alert('Файл больше 200 КБ не влезет в этот демо-канал. Сожмите или пришлите скриншот поменьше.');return}
+  const rd=new FileReader();
+  rd.onload=()=>{pendingFile={name:f.name,type:f.type,data:rd.result};$('#text').value=$('#text').value||'📎 '+f.name};
+  rd.readAsDataURL(f);
+};
+
+$('#send').onclick=send;
+$('#text').addEventListener('keydown',e=>{if(e.key==='Enter'&&!e.shiftKey){e.preventDefault();send()}});
+
+function topicOf(room){return 'mori-mini-messenger/v1/'+room}
+
+$('#newchat').onclick=()=>{
+  const name=prompt('Название чата (например, «Личка с Аней»):');if(!name)return;
+  const code=prompt('Код комнаты — придумайте и передайте ТОЛЬКО собеседнику:');if(!code)return;
+  addRoom(name.trim(),code.trim().replace(/\s+/g,'_'));
+  $('#side').classList.add('mobile');
+};
+
+function addRoom(name,code){
+  if(rooms[code])return;
+  rooms[code]={name,msgs:[],unread:0};
+  client.subscribe(topicOf(code));
+  save();renderRooms();openRoom(code);
+}
+
+function openRoom(code){
+  cur=code;rooms[code].unread=0;
+  $('#chatname').textContent=rooms[code].name;
+  $('#chatsub').textContent='код: '+code;
+  document.querySelectorAll('.room').forEach(el=>el.classList.toggle('active',el.dataset.c===code));
+  renderMsgs();renderRooms();$('#side').classList.add('mobile');
+}
+
+function renderRooms(){
+  const box=$('#rooms');box.innerHTML='';
+  for(const c in rooms){
+    const r=rooms[c];
+    const d=document.createElement('div');
+    d.className='room'+(c===cur?' active':'');d.dataset.c=c;
+    d.innerHTML='<b>'+esc(r.name)+'</b><div class="sub">'+(r.unread?('🔔 '+r.unread+' новых'):(r.msgs.length?esc((r.msgs.at(-1).from)+': '+(r.msgs.at(-1).text||'📎').slice(0,30)):'нет сообщений'))+'</div>';
+    d.onclick=()=>openRoom(c);
+    box.appendChild(d);
+  }
+  save();
+}
+
+function renderMsgs(){
+  const box=$('#msgs');box.innerHTML='';
+  if(!cur){box.innerHTML='<div style="margin:auto;color:var(--dim)">Выберите чат слева</div>';return}
+  for(const m of rooms[cur].msgs){
+    const w=document.createElement('div');w.className='msgwrap'+(m.from===nick?' mine':'');
+    let inner='<div class="who">'+esc(m.from)+'</div>';
+    if(m.reply){
+      const r=rooms[cur].msgs.find(x=>x.id===m.reply);
+      if(r) inner+='<div class="reply" data-r="'+m.reply+'">↩ '+esc(r.from)+': '+esc((r.text||'📎').slice(0,60))+'</div>';
+    }
+    if(m.file){
+      if(m.file.type&&m.file.type.startsWith('image/'))
+        inner+='<img src="'+m.file.data+'" data-zoom="1">';
+      else inner+='<a class="file" href="'+m.file.data+'" download="'+esc(m.file.name)+'">📎 '+esc(m.file.name)+'</a>';
+    }
+    inner+='<div>'+esc(m.text||'').replace(/^📎 \S+$/,'')+'</div>';
+    inner+='<div class="meta">'+new Date(m.ts).toLocaleTimeString('ru',{hour:'2-digit',minute:'2-digit'})+(m.edited?' <span class="ed">изменено</span>':'')+'</div>';
+    const msg=document.createElement('div');msg.className='msg'+(m.from===nick?' mine':'');msg.innerHTML=inner;
+    const acts=document.createElement('div');acts.className='acts';
+    const bR=document.createElement('button');bR.textContent='↩';bR.title='Ответить';
+    bR.onclick=()=>{replyTo=m.id;showReplyBar(m)};
+    acts.appendChild(bR);
+    if(m.from===nick){
+      const bE=document.createElement('button');bE.textContent='✎';bE.title='Изменить';
+      bE.onclick=()=>{editId=m.id;$('#text').value=m.text;$('#text').focus()};
+      acts.appendChild(bE);
+    }
+    w.appendChild(msg);w.appendChild(acts);box.appendChild(w);
+  }
+  box.querySelectorAll('[data-zoom]').forEach(i=>i.onclick=e=>{
+    const lb=document.createElement('div');lb.id='lightbox';
+    lb.innerHTML='<img src="'+e.target.src+'">';lb.onclick=()=>lb.remove();document.body.appendChild(lb);
+  });
+  box.querySelectorAll('.reply').forEach(r=>r.onclick=()=>{
+    const t=box.querySelector('[data-id]')||box.children[[...box.querySelectorAll('.msgwrap .msg')].findIndex(x=>x.querySelector('.reply')===r)];
+    box.children[[...box.querySelectorAll('.msg')].findIndex(x=>x.contains(r))]?.scrollIntoView({behavior:'smooth'});
+  });
+  box.scrollTop=box.scrollHeight;
+}
+
+function showReplyBar(m){
+  $('#replybar')?.remove();
+  const d=document.createElement('div');d.id='replybar';
+  d.style.cssText='padding:6px 12px;background:var(--panel2);font-size:12px;color:var(--dim);display:flex;justify-content:space-between';
+  d.innerHTML='<span>↩ ответ на: '+esc(m.from)+': '+esc((m.text||'📎').slice(0,40))+'</span><b style="cursor:pointer">✕</b>';
+  d.querySelector('b').onclick=()=>{replyTo=null;d.remove()};
+  $('#comp').before(d);
+}
+
+function save(){try{localStorage.setItem('mori_mm',JSON.stringify({nick,rooms}))}catch(e){}}
+
+$('#burger').onclick=()=>$('#side').classList.toggle('mobile');
+$('#in-go').onclick=()=>{
+  nick=$('#in-nick').value.trim();const code=$('#in-room').value.trim().replace(/\s+/g,'_');
+  if(!nick||!code)return alert('Заполните оба поля');
+  $('#ov').classList.add('hidden');
+  $('#mynick').textContent=nick;
+  if('Notification' in window) Notification.requestPermission();
+  connect(topicOf(code));
+  addRoom('Общая',code);
+};
+
+// автологин из сохранённого
+try{
+  const s=JSON.parse(localStorage.getItem('mori_mm')||'null');
+  if(s&&s.nick){$('#in-nick').value=s.nick;$('#in-room').value=Object.keys(s.rooms)[0]||'';}
+}catch(e){}
+</script>
+</body>
+</html>
